@@ -1,43 +1,40 @@
-# XO Multiplayer · Neon setup
+# X O — Your move.
 
-The multiplayer tic-tac-toe backend project is provisioned in the existing Nino Neon organization on its Free plan.
+Online tic-tac-toe for two friends, with spectators, shared room links, scores and two-player rematches. Hosted on GitHub Pages; the authenticated game API, Postgres and live board subscriptions run on Neon. No account or password is needed to play.
 
-## Infrastructure
+## Play
 
-- Project: `xo-multiplayer`
-- Project ID: `dawn-firefly-45573336`
-- Organization: `org-sparkling-sound-59835175`
-- Region: AWS Europe (Frankfurt), `aws-eu-central-1`
-- Database engine: Lakebase Postgres / PostgreSQL 18
-- Compute: 0.25–1 CU; scale-to-zero uses the Free plan default
-- Default branch: `main` (`br-noisy-union-bh5v7yhp`)
-- Development branch: `dev` (`br-divine-cloud-bhyqtj9e`)
-- This checkout is linked to `dev`.
+Enter a name and create a room. Copy the invite and send it to a friend. They enter their name and join as O. Additional people can join as spectators. Three in a row wins; both players must agree to a rematch. Starting marks alternate each round.
 
-Realtime is enabled on main and inherited by dev. Browser origins are restricted to:
+Rooms last 24 hours. Refreshing the same browser restores your seat. Guest credentials stay in that browser; another device or private browser gets a separate identity. Keep the room link within your group. Spectator count means people who have joined, rather than current online presence.
 
-- `https://ninojacobs.github.io`
-- `http://localhost:5173`
-- `http://127.0.0.1:5173`
+## Development
 
-Frankfurt and Postgres 18 support the planned Realtime and Neon Functions backend. No game API, game schema, authentication flow, frontend or GitHub Pages site has been deployed yet.
-
-## Local credentials
-
-The Neon CLI stores the project context in ignored `.neon`. Private database and Realtime credentials are in ignored `.env.local` with owner-only permissions. Never copy database passwords or `NEON_REALTIME_SECRET` into browser JavaScript or a public GitHub repository.
-
-Refresh only the needed variables without pulling unrelated service credentials:
+Requires Node 24, npm, and the Neon CLI authenticated to the appropriate project.
 
 ```sh
-neon env pull --service postgres --service realtime --file .env.local
+npm ci
+neon env pull --branch dev --file .env.local -s postgres -s realtime
+# Add a random BETTER_AUTH_SECRET to the ignored .env.local.
+npm run migrate
+neon deploy --branch dev --env .env.local --no-env-pull
+# Set VITE_API_URL in .env.local to the returned Function URL (no trailing slash).
+npm run dev
 ```
 
-Work on `dev` while building the game. To switch explicitly:
+`neon.ts` defines the game Function. Better Auth anonymous sessions authenticate every game route. Neon Realtime capabilities contain a server-constructed, membership-filtered SQL query; no database or signing secrets are shipped to the browser. Move transactions lock the room row and validate the seat, turn, round and square. The server computes wins and scores. A four-second authoritative refresh covers interrupted live subscriptions.
 
 ```sh
-neon checkout dev
+npm test
+npx tsc
+API_URL=https://YOUR-FUNCTION-HOST node scripts/check-api.mjs
+npm run build
 ```
 
-## Verification
+The integration check creates temporary test rooms and guest sessions. Browser validation covers three isolated sessions, live updates, a win, a draw, refresh recovery, rematches, mobile layout and console errors.
 
-The project metadata confirms PostgreSQL 18 in the Frankfurt region. A live Realtime subscription to `SELECT 1 AS ready` returned its initial snapshot successfully. The verification subscription was then closed. This checks connectivity and provisioning, not game behavior; room permissions, turn validation and move handling still need to be implemented with the game.
+## Publish
+
+Pull production variables to a separate ignored environment file, supply its own `BETTER_AUTH_SECRET`, migrate that branch, and deploy the Function. Use its actual returned URL as `VITE_API_URL` when building. Commit `docs/`, then publish the main branch’s `/docs` directory in GitHub Pages. Vite uses relative asset paths and room links use hashes, so refresh works under a project URL.
+
+Never commit environment files, `.neon`, credentials, or test browser storage. The API contract is in `api/CONTRACT.md`; database changes are in `migrations/`.
