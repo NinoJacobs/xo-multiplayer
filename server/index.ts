@@ -5,7 +5,7 @@ import {randomInt,randomUUID} from 'node:crypto';
 import {attachDatabasePool} from '@neon/functions';
 import {createRealtime,rawSql} from '@neon/realtime/server';
 import {authFor,pool,origins} from './auth.js';
-import {GameError,initialState,play,voteRematch,type RoomState,type Role} from './engine.js';
+import {GameError,initialState,play,voteRematch,type RoomState,type Role,type Presence} from './engine.js';
 attachDatabasePool(pool);
 const live=createRealtime({secret:process.env.LIVE_SECRET||process.env.NEON_REALTIME_SECRET!,db:'neondb'});
 const app=new Hono<{Variables:{uid:string}}>();
@@ -37,7 +37,7 @@ app.post('/rooms',async c=>{
  // Serialize creation for the same verified identity, including simultaneous requests.
  await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',[uid]);
  await db.query('DELETE FROM xo_rooms WHERE expires_at<now()');await db.query('DELETE FROM xo_limits WHERE expires_at<now()');
- const active=await db.query('SELECT count(*) FROM xo_rooms WHERE creator_id=$1',[uid]);if(Number(active.rows[0].count)>=5)throw new GameError(429,'You have five active rooms. Reuse one, or try again tomorrow.');
+ const active=await db.query('SELECT count(*) FROM xo_rooms WHERE creator_id=$1 AND state->>\'status\'<>\'ended\'',[uid]);if(Number(active.rows[0].count)>=5)throw new GameError(429,'You have five active rooms. Reuse one, or try again tomorrow.');
  const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let code='';for(let i=0;i<6;i++)code+=alphabet[randomInt(alphabet.length)];
  const id=randomUUID(),state=initialState(code,name);
  await db.query('INSERT INTO xo_rooms(id,code,creator_id,x_id,state,expires_at) VALUES($1,$2,$3,$3,$4,$5)',[id,code,uid,state,state.expiresAt]);
@@ -49,25 +49,51 @@ async function roomAction(c:any,action:string){
  try{await db.query('BEGIN');const result=await db.query('SELECT * FROM xo_rooms WHERE code=$1 AND expires_at>now() FOR UPDATE',[code]);
  if(!result.rows.length)throw new GameError(404,'Room not found or expired. Check the code or create a new room.');
  const room=result.rows[0];let state:RoomState=room.state;
+ const before=JSON.stringify(state);
  const membership=await db.query('SELECT role FROM xo_members WHERE room_id=$1 AND user_id=$2',[room.id,uid]);let role:Role|undefined=membership.rows[0]?.role;
+ if(state.status==='ended'&&action!=='get'&&action!=='live'&&action!=='presence')throw new GameError(410,'The host ended this room.');
  if(action==='join'){
  const name=nameOf(input.name);if(!['play','watch'].includes(input.mode))throw new GameError(400,'Choose to play or watch.');
  if(!role||(role==='spectator'&&!room.o_id&&input.mode==='play')){
  const count=await db.query('SELECT count(*) FROM xo_members WHERE room_id=$1',[room.id]);if(!role&&Number(count.rows[0].count)>=50)throw new GameError(409,'This room is full.');
- if(!room.o_id&&input.mode==='play'){if(role==='spectator')state.spectators--;role='O';state.players.O={name};state.status='playing';await db.query('UPDATE xo_rooms SET o_id=$1 WHERE id=$2',[uid,room.id]);}
- else{role='spectator';state.spectators++;}
+ if(!room.o_id&&input.mode==='play'){role='O';state.players.O={name};state.status='playing';await db.query('UPDATE xo_rooms SET o_id=$1 WHERE id=$2',[uid,room.id]);}
+ else{role='spectator';}
  await db.query('INSERT INTO xo_members(room_id,user_id,role,display_name) VALUES($1,$2,$3,$4) ON CONFLICT(room_id,user_id) DO UPDATE SET role=EXCLUDED.role,display_name=EXCLUDED.display_name',[room.id,uid,role,name]);state.revision++;
  }
  }else if(!role)throw new GameError(403,'Join this room before viewing or playing.');
+ if(state.status==='ended'&&!role)throw new GameError(410,'The host ended this room.');
+ if(state.status!=='ended'){
+  if(action==='end'){
+   if(uid!==room.creator_id)throw new GameError(403,'Only the host can end this room.');
+   state.status='ended';state.revision++;
+  }else{
+   if(action==='leave')await db.query('UPDATE xo_members SET explicitly_left=true WHERE room_id=$1 AND user_id=$2',[room.id,uid]);
+   if(action==='join'||action==='rejoin')await db.query('UPDATE xo_members SET explicitly_left=false,last_seen=now() WHERE room_id=$1 AND user_id=$2',[room.id,uid]);
+   if(['presence','move','rematch'].includes(action)){
+    const touch=await db.query("UPDATE xo_members SET last_seen=now() WHERE room_id=$1 AND user_id=$2 AND NOT explicitly_left AND (last_seen<now()-interval '8 seconds' OR last_seen IS NULL) RETURNING role",[room.id,uid]);
+    if(!touch.rowCount&&['move','rematch'].includes(action)){
+     const check=await db.query('SELECT explicitly_left FROM xo_members WHERE room_id=$1 AND user_id=$2',[room.id,uid]);
+     if(check.rows[0]?.explicitly_left)throw new GameError(409,'Rejoin the room before playing.');
+    }
+   }
+   const members=await db.query("SELECT role, CASE WHEN explicitly_left THEN 'left' WHEN last_seen>now()-interval '30 seconds' THEN 'here' ELSE 'offline' END AS presence FROM xo_members WHERE room_id=$1",[room.id]);
+   const presence:Partial<Record<'X'|'O',Presence>>={};let spectators=0;
+   for(const member of members.rows){
+    if(member.role==='X'||member.role==='O')presence[member.role as 'X'|'O']=member.presence;
+    else if(member.presence==='here')spectators++;
+   }
+   if(presence.X!==state.presence?.X||presence.O!==state.presence?.O||spectators!==state.spectators){state.presence=presence;state.spectators=spectators;state.revision++;}
+  }
+ }
  if(action==='move')state=play(state,role!,input.index,input.round);
  if(action==='rematch')state=voteRematch(state,role!,input.round);
- if(['join','move','rematch'].includes(action))await db.query('UPDATE xo_rooms SET state=$1 WHERE id=$2',[state,room.id]);
+ if(before!==JSON.stringify(state))await db.query('UPDATE xo_rooms SET state=$1 WHERE id=$2',[state,room.id]);
  let query;if(action==='live')query=await live.seal({query:rawSql('SELECT r.id, r.state FROM xo_rooms r JOIN xo_members m ON m.room_id=r.id WHERE m.user_id=$1 AND r.code=$2',[uid,code])});
  const tx=await db.query('SELECT pg_current_xact_id()::text AS txid');await db.query('COMMIT');
  return c.json(action==='live'?{query,url:process.env.LIVE_URL||process.env.NEON_REALTIME_URL}:{state,role,txid:tx.rows[0].txid});
  }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
 }
 app.get('/rooms/:code',c=>roomAction(c,'get'));
-for(const action of ['join','move','rematch','live'])app.post(`/rooms/:code/${action}`,c=>roomAction(c,action));
+for(const action of ['join','move','rematch','live','leave','end','rejoin','presence'])app.post(`/rooms/:code/${action}`,c=>roomAction(c,action));
 app.notFound(c=>c.json({error:'Route not found.'},404));
 export default app;

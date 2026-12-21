@@ -6,7 +6,7 @@ Online tic-tac-toe for two friends, with spectators, shared room links, scores a
 
 Enter a name and create a room. Copy the invite and send it to a friend. They enter their name and join as O. Additional people can join as spectators. Three in a row wins; both players must agree to a rematch. Starting marks alternate each round.
 
-Rooms last 24 hours. Refreshing the same browser restores your seat. Guest credentials stay in that browser; another device or private browser gets a separate identity. Keep the room link within your group. Spectator count means people who have joined, rather than current online presence.
+Rooms last 24 hours. Refreshing the same browser restores your seat. Guest credentials stay in that browser; another device or private browser gets a separate identity. Keep the room link within your group. Players show as Here, Left the room, or Offline (after about 30 seconds without a heartbeat). A player who leaves can use Rejoin last room or reopen the invite in the same browser. The host can leave without ending the game, or confirm End game for everyone to close the room permanently. Spectator count shows connected spectators.
 
 ## Development
 
@@ -28,6 +28,7 @@ npm run dev
 npm test
 npx tsc
 API_URL=https://YOUR-FUNCTION-HOST node scripts/check-api.mjs
+API_URL=https://YOUR-FUNCTION-HOST CHECK_OFFLINE=1 node scripts/check-room-lifecycle.mjs
 npm run build
 ```
 

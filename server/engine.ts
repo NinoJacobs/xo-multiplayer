@@ -1,11 +1,13 @@
 export type Mark = 'X' | 'O';
 export type Role = Mark | 'spectator';
+export type Presence = 'here'|'left'|'offline';
 export type RoomState = {
   code:string; board:(Mark|null)[]; turn:Mark; starts:Mark;
-  status:'waiting'|'playing'|'won'|'draw'; winner:Mark|null; winningLine:number[];
+  status:'waiting'|'playing'|'won'|'draw'|'ended'; winner:Mark|null; winningLine:number[];
   round:number; players:{X:{name:string};O:{name:string}|null};
   score:{X:number;O:number;draw:number}; rematch:{X:boolean;O:boolean};
   spectators:number; revision:number; expiresAt:string;
+  presence?: Partial<Record<Mark,Presence>>;
 };
 export class GameError extends Error { constructor(public status:number,message:string){super(message);} }
 export const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
@@ -14,7 +16,7 @@ export function outcome(board:(Mark|null)[]){
   return {winner:null,line:[] as number[]};
 }
 export function initialState(code:string,name:string):RoomState {
- return {code,board:Array(9).fill(null),turn:'X',starts:'X',status:'waiting',winner:null,winningLine:[],round:1,players:{X:{name},O:null},score:{X:0,O:0,draw:0},rematch:{X:false,O:false},spectators:0,revision:1,expiresAt:new Date(Date.now()+86400000).toISOString()};
+ return {code,board:Array(9).fill(null),turn:'X',starts:'X',status:'waiting',winner:null,winningLine:[],round:1,players:{X:{name},O:null},score:{X:0,O:0,draw:0},rematch:{X:false,O:false},spectators:0,presence:{X:'here'},revision:1,expiresAt:new Date(Date.now()+86400000).toISOString()};
 }
 export function play(state:RoomState,role:Role,index:number,round:number):RoomState {
  if(role==='spectator')throw new GameError(403,'Spectators can watch, but only X and O can play.');
