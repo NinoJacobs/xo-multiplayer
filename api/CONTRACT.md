@@ -12,3 +12,7 @@ All game routes require `Authorization: Bearer <guest-session-token>`. Tokens co
 - `POST /rooms/{code}/rematch` body `{round}`: each player votes once after a result. Both votes reset the board, preserve scores and alternate the starting mark. Spectators cannot vote.
 
 Status codes: 400 malformed input; 401 expired/missing guest session; 403 nonmember/spectator or rejected origin; 404 missing/expired room; 409 move conflict/stale round; 413 large body; 429 rate or room/member limit; 503 temporary backend failure. Do not automatically replay failed moves: refresh the authoritative board first. Concurrent requests cannot overwrite a square or take a second turn. Results and membership persist across browser refreshes; disconnecting does not release a player's seat.
+
+## Room lifecycle
+
+All room lifecycle requests require an authenticated member. POST \`/rooms/:code/presence\` refreshes the seat heartbeat without clearing explicit leave. After 30 seconds without a heartbeat the seat shows Offline. POST \`/rooms/:code/leave\` sets Left while keeping the seat, and POST \`/rooms/:code/rejoin\` restores that seat on the same browser. The creator alone can POST \`/rooms/:code/end\`. Closed rooms return a terminal state to current members via ordinary state and live views, while joins, rejoins and moves return 410. A closed room no longer counts towards the host's active-room limit.
